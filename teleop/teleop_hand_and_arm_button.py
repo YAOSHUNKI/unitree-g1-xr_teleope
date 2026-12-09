@@ -99,6 +99,11 @@ if __name__ == '__main__':
     parser.add_argument('--button-bridge-host', type=str, default='127.0.0.1', help='UDP host to send controller button states to (ROS bridge)')
     parser.add_argument('--button-bridge-port', type=int, default=9870, help='UDP port to send controller button states to (ROS bridge)')
     parser.add_argument('--button-bridge-disable', action='store_true', help='Disable sending controller button states over UDP')
+    # hold status indicator (MCU /hold_status -> ROS bridge -> UDP -> XR HUD)
+    parser.add_argument('--loco-move', action='store_true', help='also send thumbstick walking commands directly via LocoClient (DDS). Off by default: walking is done by ROS /teleop/cmd_vel from xr_button_bridge')
+    parser.add_argument('--hold-status-port', type=int, default=9871, help='UDP port to receive hold status voltage from the ROS bridge (0 = disable HUD)')
+    parser.add_argument('--hold-status-threshold', type=float, default=2.5, help='hold status threshold [V]: < red, >= green')
+    parser.add_argument('--hold-status-timeout', type=float, default=1.0, help='seconds without hold status before the HUD turns gray')
 
     args = parser.parse_args()
     logger_mp.debug(f"args: {args}")
@@ -162,7 +167,10 @@ if __name__ == '__main__':
                                      zmq=camera_config['head_camera']['enable_zmq'],
                                      webrtc=camera_config['head_camera']['enable_webrtc'],
                                      webrtc_url=f"https://{args.img_server_ip}:{camera_config['head_camera']['webrtc_port']}/offer",
-                                     arm_reference_mode="head_yaw"
+                                     arm_reference_mode="head_yaw",
+                                     hold_status_port=args.hold_status_port,
+                                     hold_status_threshold=args.hold_status_threshold,
+                                     hold_status_timeout=args.hold_status_timeout,
                                      )
         
         # motion mode (G1: Regular mode R1+X, not Running mode R2+A)
@@ -410,10 +418,13 @@ if __name__ == '__main__':
                 # command robot to enter damping mode. soft emergency stop function
                 if tele_data.left_ctrl_thumbstick and tele_data.right_ctrl_thumbstick:
                     loco_wrapper.Damp()
+                # walking is published as ROS /teleop/cmd_vel by xr_button_bridge (right stick: translation, left stick: rotation).
+                # direct LocoClient Move() only with --loco-move, to avoid double commands.
                 # https://github.com/unitreerobotics/xr_teleoperate/issues/135, control, limit velocity to within 0.3
-                loco_wrapper.Move(-tele_data.left_ctrl_thumbstickValue[1] * 0.3,
-                                  -tele_data.left_ctrl_thumbstickValue[0] * 0.3,
-                                  -tele_data.right_ctrl_thumbstickValue[0]* 0.3)
+                if args.loco_move:
+                    loco_wrapper.Move(-tele_data.left_ctrl_thumbstickValue[1] * 0.3,
+                                      -tele_data.left_ctrl_thumbstickValue[0] * 0.3,
+                                      -tele_data.right_ctrl_thumbstickValue[0]* 0.3)
 
             # get current robot state data.
             current_lr_arm_q  = arm_ctrl.get_current_dual_arm_q()
